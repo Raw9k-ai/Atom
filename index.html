@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Two Souls</title>
+    <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital@0;1&family=Inter:wght@300;400&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --bg: #050505;
+            --text: #ffffff;
+            --blue-soul: #4facfe;
+            --pink-soul: #f093fb;
+            --accent: #ff0844;
+        }
+
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            -webkit-tap-highlight-color: transparent;
+            user-select: none;
+        }
+
+        body, html {
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: var(--bg);
+            font-family: 'Inter', sans-serif;
+            color: var(--text);
+        }
+
+        /* Cinematic Overlays */
+        #ui-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 10;
+            pointer-events: none;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            text-align: center;
+            padding: 20px;
+            transition: opacity 1.5s ease;
+        }
+
+        .scene {
+            position: absolute;
+            opacity: 0;
+            transition: opacity 2s ease, transform 2s ease;
+            transform: translateY(10px);
+            width: 100%;
+            pointer-events: none;
+        }
+
+        .scene.active {
+            opacity: 1;
+            transform: translateY(0);
+            pointer-events: all;
+        }
+
+        h1 {
+            font-family: 'Playfair Display', serif;
+            font-weight: 300;
+            font-size: 2rem;
+            letter-spacing: 2px;
+            margin-bottom: 1rem;
+        }
+
+        p {
+            font-size: 1rem;
+            font-weight: 300;
+            letter-spacing: 4px;
+            text-transform: uppercase;
+            opacity: 0.7;
+        }
+
+        /* Buttons */
+        .btn-container {
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+            margin-top: 30px;
+        }
+
+        .choice-btn {
+            background: rgba(255, 255, 255, 0.1);
+            border: 1px solid rgba(255, 255, 255, 0.3);
+            color: white;
+            padding: 15px 40px;
+            border-radius: 50px;
+            font-size: 0.9rem;
+            letter-spacing: 2px;
+            backdrop-filter: blur(5px);
+            transition: all 0.3s ease;
+            text-transform: uppercase;
+        }
+
+        .choice-btn:active {
+            transform: scale(0.95);
+            background: rgba(255, 255, 255, 0.2);
+        }
+
+        /* Canvas Stylings */
+        canvas {
+            display: block;
+            position: fixed;
+            top: 0;
+            left: 0;
+            z-index: 1;
+        }
+
+        #bloom-overlay {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: white;
+            opacity: 0;
+            z-index: 100;
+            pointer-events: none;
+        }
+
+        /* Swipe Hint Animation */
+        .swipe-hint {
+            margin-top: 40px;
+            width: 30px;
+            height: 50px;
+            border: 1px solid rgba(255,255,255,0.3);
+            border-radius: 15px;
+            position: relative;
+        }
+
+        .swipe-hint::after {
+            content: '';
+            position: absolute;
+            width: 4px;
+            height: 8px;
+            background: white;
+            left: 50%;
+            transform: translateX(-50%);
+            top: 10px;
+            border-radius: 2px;
+            animation: swipeAnim 2s infinite;
+        }
+
+        @keyframes swipeAnim {
+            0% { opacity: 0; top: 10px; }
+            50% { opacity: 1; }
+            100% { opacity: 0; top: 30px; }
+        }
+    </style>
+</head>
+<body>
+
+    <div id="bloom-overlay"></div>
+
+    <div id="ui-layer">
+        <div id="scene-opening" class="scene active">
+            <h1>Two souls. One moment.</h1>
+            <p>Swipe up to begin</p>
+            <div class="swipe-hint"></div>
+        </div>
+
+        <div id="scene-transition" class="scene">
+            <h1>And when they met...</h1>
+            <p>Everything changed.</p>
+        </div>
+
+        <div id="scene-proposal" class="scene">
+            <h1>Will you be my Valentine?</h1>
+            <div class="btn-container">
+                <button class="choice-btn" onclick="endExperience()">YES ❤️</button>
+                <button class="choice-btn" onclick="endExperience()">OF COURSE 💖</button>
+            </div>
+        </div>
+
+        <div id="scene-ending" class="scene">
+            <h1>You + Me = Us</h1>
+            <p style="margin-top: 20px; font-size: 0.7rem; cursor: pointer;" onclick="location.reload()">Restart Experience</p>
+        </div>
+    </div>
+
+    <canvas id="canvas"></canvas>
+
+    <script>
+        /**
+         * CONFIGURATION & STATE
+         */
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+        const bloom = document.getElementById('bloom-overlay');
+        
+        let width, height, souls = [];
+        let state = 'INTRO'; // INTRO, PLAY, COLLISION, PROPOSAL, END
+        let touch = { x: 0, y: 0, active: false, targetSoul: null };
+        let particles = [];
+        let globalAlpha = 0;
+        let timeSlow = 1;
+
+        /**
+         * SOUL CLASS
+         */
+        class Soul {
+            constructor(x, y, color, label) {
+                this.x = x;
+                this.y = y;
+                this.baseRadius = 25;
+                this.radius = 25;
+                this.color = color;
+                this.label = label;
+                this.vx = 0;
+                this.vy = 0;
+                this.friction = 0.95;
+                this.trail = [];
+                this.pulse = 0;
+            }
+
+            draw() {
+                // Draw Trail
+                this.trail.forEach((p, i) => {
+                    ctx.beginPath();
+                    ctx.arc(p.x, p.y, this.radius * (i / this.trail.length), 0, Math.PI * 2);
+                    ctx.fillStyle = this.color.replace(')', `, ${i / 20})`).replace('rgb', 'rgba');
+                    ctx.fill();
+                });
+
+                // Draw Glow
+                const gradient = ctx.createRadialGradient(this.x, this.y, 0, this.x, this.y, this.radius * 2);
+                gradient.addColorStop(0, 'white');
+                gradient.addColorStop(0.2, this.color);
+                gradient.addColorStop(1, 'transparent');
+
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.radius * 2.5, 0, Math.PI * 2);
+                ctx.fillStyle = gradient;
+                ctx.fill();
+
+                // Draw Label
+                ctx.fillStyle = 'white';
+                ctx.font = '12px Inter';
+                ctx.textAlign = 'center';
+                ctx.fillText(this.label, this.x, this.y + this.radius + 20);
+            }
+
+            update() {
+                this.pulse += 0.05;
+                this.radius = this.baseRadius + Math.sin(this.pulse) * 2;
+
+                if (this !== touch.targetSoul) {
+                    this.x += this.vx * timeSlow;
+                    this.y += this.vy * timeSlow;
+                    this.vx *= this.friction;
+                    this.vy *= this.friction;
+
+                    // Bounds
+                    if (this.x < 0 || this.x > width) this.vx *= -1;
+                    if (this.y < 0 || this.y > height) this.vy *= -1;
+                }
+
+                this.trail.push({ x: this.x, y: this.y });
+                if (this.trail.length > 20) this.trail.shift();
+            }
+        }
+
+        class Particle {
+            constructor(x, y, color, isHeart = false) {
+                this.x = x;
+                this.y = y;
+                this.color = color;
+                this.angle = Math.random() * Math.PI * 2;
+                this.speed = Math.random() * 5 + 2;
+                this.friction = 0.98;
+                this.alpha = 1;
+                this.isHeart = isHeart;
+                this.size = Math.random() * 3 + 1;
+            }
+
+            update() {
+                this.x += Math.cos(this.angle) * this.speed;
+                this.y += Math.sin(this.angle) * this.speed;
+                this.speed *= this.friction;
+                this.alpha -= 0.01;
+            }
+
+            draw() {
+                ctx.save();
+                ctx.translate(this.x, this.y);
+                ctx.globalAlpha = this.alpha;
+                ctx.fillStyle = this.color;
+                
+                if (this.isHeart) {
+                    // Simple heart shape
+                    ctx.beginPath();
+                    ctx.moveTo(0, 0);
+                    ctx.bezierCurveTo(-5, -5, -10, 5, 0, 10);
+                    ctx.bezierCurveTo(10, 5, 5, -5, 0, 0);
+                    ctx.fill();
+                } else {
+                    ctx.beginPath();
+                    ctx.arc(0, 0, this.size, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+                ctx.restore();
+            }
+        }
+
+        /**
+         * CORE LOGIC
+         */
+        function init() {
+            resize();
+            souls = [
+                new Soul(width * 0.3, height * 0.5, 'rgb(79, 172, 254)', 'You'),
+                new Soul(width * 0.7, height * 0.5, 'rgb(240, 147, 251)', 'Me')
+            ];
+            animate();
+        }
+
+        function resize() {
+            width = canvas.width = window.innerWidth;
+            height = canvas.height = window.innerHeight;
+        }
+
+        function changeScene(currentId, nextId) {
+            document.getElementById(currentId).classList.remove('active');
+            setTimeout(() => {
+                document.getElementById(nextId).classList.add('active');
+            }, 1000);
+        }
+
+        function triggerCollision() {
+            state = 'COLLISION';
+            timeSlow = 0.2;
+            
+            // Create heart burst
+            for (let i = 0; i < 100; i++) {
+                particles.push(new Particle(
+                    (souls[0].x + souls[1].x) / 2,
+                    (souls[0].y + souls[1].y) / 2,
+                    '#ff0844',
+                    Math.random() > 0.5
+                ));
+            }
+
+            // Bloom effect
+            bloom.style.transition = 'opacity 0.8s ease-in';
+            bloom.style.opacity = '1';
+
+            setTimeout(() => {
+                state = 'PROPOSAL';
+                bloom.style.transition = 'opacity 2s ease-out';
+                bloom.style.opacity = '0';
+                changeScene('scene-opening', 'scene-transition');
+                
+                setTimeout(() => {
+                    changeScene('scene-transition', 'scene-proposal');
+                }, 3000);
+            }, 800);
+        }
+
+        function endExperience() {
+            changeScene('scene-proposal', 'scene-ending');
+            state = 'END';
+        }
+
+        /**
+         * INPUT HANDLING
+         */
+        canvas.addEventListener('touchstart', (e) => {
+            const t = e.touches[0];
+            touch.x = t.clientX;
+            touch.y = t.clientY;
+            touch.active = true;
+
+            if (state === 'INTRO') {
+                // Swipe handled via move
+            } else if (state === 'PLAY') {
+                souls.forEach(s => {
+                    const dist = Math.hypot(s.x - touch.x, s.y - touch.y);
+                    if (dist < 50) touch.targetSoul = s;
+                });
+            }
+        }, { passive: false });
+
+        canvas.addEventListener('touchmove', (e) => {
+            const t = e.touches[0];
+            const dx = t.clientX - touch.x;
+            const dy = t.clientY - touch.y;
+
+            if (state === 'INTRO' && dy < -50) {
+                state = 'PLAY';
+                document.getElementById('scene-opening').classList.remove('active');
+            }
+
+            if (state === 'PLAY' && touch.targetSoul) {
+                touch.targetSoul.x = t.clientX;
+                touch.targetSoul.y = t.clientY;
+                touch.targetSoul.vx = dx;
+                touch.targetSoul.vy = dy;
+            }
+
+            touch.x = t.clientX;
+            touch.y = t.clientY;
+            e.preventDefault();
+        }, { passive: false });
+
+        canvas.addEventListener('touchend', () => {
+            touch.active = false;
+            touch.targetSoul = null;
+        });
+
+        /**
+         * RENDER LOOP
+         */
+        function animate() {
+            ctx.clearRect(0, 0, width, height);
+
+            if (state === 'PLAY' || state === 'COLLISION' || state === 'PROPOSAL' || state === 'END') {
+                souls.forEach(s => {
+                    s.update();
+                    s.draw();
+                });
+
+                // Check Proximity
+                const d = Math.hypot(souls[0].x - souls[1].x, souls[0].y - souls[1].y);
+                
+                if (state === 'PLAY') {
+                    // Increase glow based on closeness
+                    const proximity = Math.max(0, 1 - d / 200);
+                    ctx.fillStyle = `rgba(255, 255, 255, ${proximity * 0.2})`;
+                    ctx.fillRect(0, 0, width, height);
+
+                    if (d < 40) triggerCollision();
+                }
+            }
+
+            particles.forEach((p, i) => {
+                p.update();
+                p.draw();
+                if (p.alpha <= 0) particles.splice(i, 1);
+            });
+
+            if (state === 'END') {
+                // Floating heart background
+                if (Math.random() < 0.05) {
+                    particles.push(new Particle(Math.random() * width, height + 10, '#ff0844', true));
+                }
+            }
+
+            requestAnimationFrame(animate);
+        }
+
+        window.addEventListener('resize', resize);
+        init();
+    </script>
+</body>
+</html>
